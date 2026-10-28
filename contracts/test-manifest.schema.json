@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://bhantar.org/contracts/test-manifest.schema.json",
+  "type": "object", "additionalProperties": false,
+  "required": ["schemaVersion", "problemRevisionId", "checker", "tests"],
+  "properties": {
+    "schemaVersion": {"const": 1},
+    "problemRevisionId": {"type": "string", "format": "uuid"},
+    "checker": {"type": "object", "required": ["type", "version"], "additionalProperties": false,
+      "properties": {"type": {"enum": ["EXACT", "TOKENS", "FLOAT"]}, "version": {"type": "string"}}},
+    "tests": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false,
+      "required": ["id", "input", "expected", "inputSha256", "expectedSha256", "group", "weight"],
+      "properties": {"id": {"type": "string", "pattern": "^[A-Za-z0-9_-]+$"},
+        "input": {"type": "string", "pattern": "^tests/[A-Za-z0-9_-]+\\.in$"},
+        "expected": {"type": "string", "pattern": "^tests/[A-Za-z0-9_-]+\\.out$"},
+        "inputSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "expectedSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "group": {"type": "string"}, "weight": {"type": "integer", "minimum": 1}}}}
+  }
+}

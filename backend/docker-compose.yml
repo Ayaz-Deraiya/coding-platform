@@ -1,0 +1,52 @@
+name: bhantar-judge-backend
+services:
+  postgres:
+    image: postgres:16.8
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: contest
+      POSTGRES_USER: contest
+      POSTGRES_PASSWORD: change-this-database-password-before-deploy
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U contest -d contest"]
+      interval: 5s
+      retries: 10
+  api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/contest
+      DATABASE_USER: contest
+      DATABASE_PASSWORD: change-this-database-password-before-deploy
+      JWT_SECRET: change-this-jwt-secret-to-a-long-random-value-before-deploy
+      WORKER_SHARED_TOKEN: change-this-worker-token-to-a-long-random-value-before-deploy
+      CORS_ORIGIN: http://localhost:3000
+      ARTIFACT_ROOT: /app/artifacts
+      ADMIN_EMAIL: admin@replace-before-deploy.example
+      ADMIN_PASSWORD: change-this-admin-password-before-deploy
+    volumes:
+      - artifacts:/app/artifacts
+  proxy:
+    image: caddy:2.10.2
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+volumes:
+  postgres_data:
+  artifacts:
+  caddy_data:

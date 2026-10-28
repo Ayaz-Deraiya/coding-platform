@@ -1,0 +1,36 @@
+openapi: 3.0.3
+info:
+  title: Contest Platform API
+  version: 0.1.0
+  description: Planned API contract. Only the health endpoint is implemented in this foundation.
+servers:
+  - url: /api/v1
+paths:
+  /auth/login:
+    post:
+      summary: Authenticate a user
+      responses:
+        '200': {description: Access token returned}
+        '401': {description: Invalid credentials}
+  /submissions:
+    post:
+      summary: Queue an official submission
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '202': {description: Submission queued}
+        '403': {description: Contest access denied}
+  /submissions/{id}:
+    get:
+      summary: Get an authorized submission
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: {type: string, format: uuid}
+      responses:
+        '200': {description: Submission status}
+        '404': {description: Not found or unavailable}

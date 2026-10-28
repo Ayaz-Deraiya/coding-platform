@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Worker result version 1",
+  "type": "object", "additionalProperties": false,
+  "required": ["leaseToken", "verdict", "passedTests", "totalTests", "sourceSha256", "testManifestSha256", "workerVersion", "cpuMs", "wallMs", "peakMemoryKiB"],
+  "properties": {
+    "leaseToken": {"type": "string", "format": "uuid"},
+    "verdict": {"enum": ["ACCEPTED", "WRONG_ANSWER", "COMPILATION_ERROR", "RUNTIME_ERROR", "TIME_LIMIT_EXCEEDED", "MEMORY_LIMIT_EXCEEDED", "OUTPUT_LIMIT_EXCEEDED", "INFRA_FAILURE"]},
+    "passedTests": {"type": "integer", "minimum": 0},
+    "totalTests": {"type": "integer", "minimum": 0},
+    "sourceSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "testManifestSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "workerVersion": {"type": "string", "minLength": 1},
+    "cpuMs": {"type": "integer", "minimum": 0},
+    "wallMs": {"type": "integer", "minimum": 0},
+    "peakMemoryKiB": {"type": "integer", "minimum": 0}
+  }
+}

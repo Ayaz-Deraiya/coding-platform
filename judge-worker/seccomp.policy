@@ -1,0 +1,26 @@
+POLICY judge {
+  ALLOW {
+    read, write, close, newfstat, newfstatat, newstat, newlstat, statx, lseek,
+    mmap, mprotect, munmap, brk, rt_sigaction, rt_sigprocmask,
+    rt_sigreturn, sigaltstack, ioctl, pread64, pwrite64, readv, writev,
+    access, faccessat, faccessat2, open, openat, openat2, getdents64,
+    readlink, readlinkat, getcwd, chdir, fchdir, mkdir, mkdirat,
+    unlink, unlinkat, rename, renameat, renameat2, ftruncate, truncate,
+    chmod, fchmod, fchmodat, umask, dup, dup2, dup3, pipe, pipe2,
+    fcntl, flock, fsync, fdatasync, getpid, getppid, gettid, getuid,
+    geteuid, getgid, getegid, getresuid, getresgid, getgroups,
+    clock_gettime, clock_getres, gettimeofday, nanosleep, clock_nanosleep,
+    futex, sched_yield, sched_getaffinity, sched_setaffinity,
+    set_tid_address, set_robust_list, rseq, arch_prctl, prlimit64,
+    getrlimit, getrusage, newuname, sysinfo, times, getrandom,
+    clone, clone3, fork, vfork, execve, execveat, wait4, waitid, kill, tgkill,
+    exit, exit_group, setpgid, getpgid, setsid, getsid,
+    madvise, membarrier, mincore, mremap, msync, statfs, fstatfs,
+    eventfd2, epoll_create1, epoll_ctl, epoll_wait, epoll_pwait,
+    poll, ppoll, select, pselect6, timerfd_create, timerfd_settime,
+    prctl, getcpu, getpriority, setpriority, setrlimit, fadvise64,
+    getxattr, lgetxattr, fgetxattr, sched_getparam, sched_setscheduler, connect,
+    socket(domain, type, protocol) { domain == 1 }
+  }
+}
+USE judge DEFAULT ERRNO(1)

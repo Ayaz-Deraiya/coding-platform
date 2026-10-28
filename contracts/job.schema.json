@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Worker job version 1",
+  "type": "object", "additionalProperties": false,
+  "required": ["jobId", "submissionId", "attemptNo", "leaseToken", "languageProfile", "checkerType", "sourceCode", "sourceSha256", "testManifestSha256", "tests"],
+  "properties": {
+    "jobId": {"type": "string", "format": "uuid"},
+    "submissionId": {"type": "string", "format": "uuid"},
+    "attemptNo": {"type": "integer", "minimum": 1},
+    "leaseToken": {"type": "string", "format": "uuid"},
+    "languageProfile": {"enum": ["c17-gcc", "cpp20-gcc", "java21", "python3"]},
+    "checkerType": {"enum": ["EXACT", "TOKENS"]},
+    "sourceCode": {"type": "string", "maxLength": 65536},
+    "sourceSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "testManifestSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "tests": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false,
+      "required": ["id", "input", "expected"], "properties": {
+        "id": {"type": "string"}, "input": {"type": "string"}, "expected": {"type": "string"}}}}
+  }
+}

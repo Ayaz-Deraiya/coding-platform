@@ -1,0 +1,6 @@
+name: bhantar-judge-frontend
+services:
+  frontend:
+    build: .
+    ports:
+      - "3000:80"

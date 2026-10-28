@@ -1,0 +1,13 @@
+name: bhantar-judge-worker
+services:
+  worker:
+    build: .
+    restart: unless-stopped
+    privileged: true
+    cgroup: host
+    volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
+    environment:
+      BACKEND_URL: https://replace-with-your-backend-host.example
+      WORKER_SHARED_TOKEN: change-this-worker-token-to-a-long-random-value-before-deploy
+      WORKER_ID: worker-vm-1
