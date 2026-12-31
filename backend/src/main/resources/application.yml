@@ -9,7 +9,18 @@ spring:
     password: ${DATABASE_PASSWORD}
   flyway:
     enabled: true
+  mail:
+    properties:
+      mail.smtp.connectiontimeout: 5000
+      mail.smtp.timeout: 5000
+      mail.smtp.writetimeout: 5000
+      mail.smtp.auth: ${SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${SMTP_STARTTLS:true}
+      mail.smtp.starttls.required: ${SMTP_STARTTLS:true}
 management:
+  health:
+    mail:
+      enabled: false
   endpoints:
     web:
       exposure:
@@ -21,3 +32,9 @@ app:
   artifact-root: ${ARTIFACT_ROOT}
   admin-email: ${ADMIN_EMAIL}
   admin-password: ${ADMIN_PASSWORD}
+  proctoring-storage-secret: ${PROCTORING_STORAGE_KEY:${JWT_SECRET}}
+  ai:
+    base-url: ${AI_BASE_URL:https://integrate.api.nvidia.com/v1}
+    nvidia-keys: "${NVIDIA_API_KEY1:},${NVIDIA_API_KEY2:},${NVIDIA_API_KEY3:},${NVIDIA_API_KEY4:},${NVIDIA_API_KEY5:},${NVIDIA_API_KEY6:},${NVIDIA_API_KEY:}"
+    compatible-key: ${AI_API_KEY:}
+    allow-local-test-provider: ${AI_ALLOW_LOCAL_TEST_PROVIDER:false}

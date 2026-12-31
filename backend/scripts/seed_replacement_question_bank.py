@@ -508,9 +508,8 @@ def main():
             "difficulty": item["difficulty"],
             "visibility": "PUBLIC",
         }, token)
-        tests = item["generator"]()
-        if len(tests) != 50:
-            raise RuntimeError(f"{item['slug']} has {len(tests)} generated cases, expected 50")
+        generated = item["generator"]()
+        tests = [generated[index * (len(generated)-1) // 14] for index in range(15)]
         bundle = request("/admin/test-bundles", {"tests": tests}, token)
         request(f"/problems/{draft['id']}/revisions", {
             "statementMd": item["statement"],
@@ -545,7 +544,7 @@ def main():
     expected_mcqs = len(MCQ_BANK) * 4
     if mcq_count != expected_mcqs:
         raise RuntimeError(f"Published {mcq_count} MCQs; expected {expected_mcqs}")
-    print(f"Done: {coding_count} coding problems with 50 tests each; {mcq_count} MCQs.")
+    print(f"Done: {coding_count} coding problems with 15 tests each; {mcq_count} MCQs.")
 
 
 if __name__ == "__main__":

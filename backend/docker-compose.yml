@@ -29,10 +29,36 @@ services:
       DATABASE_PASSWORD: change-this-database-password-before-deploy
       JWT_SECRET: change-this-jwt-secret-to-a-long-random-value-before-deploy
       WORKER_SHARED_TOKEN: change-this-worker-token-to-a-long-random-value-before-deploy
-      CORS_ORIGIN: http://localhost:3000
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000}
       ARTIFACT_ROOT: /app/artifacts
       ADMIN_EMAIL: admin@replace-before-deploy.example
       ADMIN_PASSWORD: change-this-admin-password-before-deploy
+      NVIDIA_API_KEY1: ${NVIDIA_API_KEY1:-}
+      NVIDIA_API_KEY2: ${NVIDIA_API_KEY2:-}
+      NVIDIA_API_KEY3: ${NVIDIA_API_KEY3:-}
+      NVIDIA_API_KEY4: ${NVIDIA_API_KEY4:-}
+      NVIDIA_API_KEY5: ${NVIDIA_API_KEY5:-}
+      NVIDIA_API_KEY6: ${NVIDIA_API_KEY6:-}
+      NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_BASE_URL: ${AI_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      PROCTORING_STORAGE_KEY: ${PROCTORING_STORAGE_KEY:-change-this-proctoring-key-before-deploy}
+      PROCTORING_S3_ENDPOINT: ${PROCTORING_S3_ENDPOINT:-}
+      PROCTORING_S3_BUCKET: ${PROCTORING_S3_BUCKET:-}
+      PROCTORING_S3_ACCESS_KEY: ${PROCTORING_S3_ACCESS_KEY:-}
+      PROCTORING_S3_SECRET_KEY: ${PROCTORING_S3_SECRET_KEY:-}
+      SPRING_MAIL_HOST: ${SMTP_HOST:-}
+      SPRING_MAIL_PORT: ${SMTP_PORT:-587}
+      SPRING_MAIL_USERNAME: ${SMTP_USERNAME:-}
+      SPRING_MAIL_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_AUTH: ${SMTP_AUTH:-true}
+      SMTP_STARTTLS: ${SMTP_STARTTLS:-true}
+      INVITATION_PUBLIC_URL: ${INVITATION_PUBLIC_URL:-}
+      INVITATION_FROM: ${INVITATION_FROM:-}
+      SUBSCRIPTION_NOTIFICATION_FROM: ${SUBSCRIPTION_NOTIFICATION_FROM:-${INVITATION_FROM:-}}
+      EMAIL_VERIFICATION_ENABLED: ${EMAIL_VERIFICATION_ENABLED:-false}
+      VERIFICATION_FROM: ${VERIFICATION_FROM:-}
+      EMAIL_VERIFICATION_SECRET: ${EMAIL_VERIFICATION_SECRET:-}
     volumes:
       - artifacts:/app/artifacts
   proxy:

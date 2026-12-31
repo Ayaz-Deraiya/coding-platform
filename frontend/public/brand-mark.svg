@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Online Judge">
+  <defs>
+    <linearGradient id="brand" x1="7" y1="8" x2="57" y2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#1556c0"/>
+      <stop offset="1" stop-color="#073b83"/>
+    </linearGradient>
+    <linearGradient id="signal" x1="15" y1="20" x2="48" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7cf0df"/>
+      <stop offset="1" stop-color="#c5fff3"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="17" fill="url(#brand)"/>
+  <path d="m25 21-10 11 10 11M39 21l10 11-10 11" fill="none" stroke="url(#signal)" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5"/>
+  <path d="m26.5 32 4 4 8-9" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5"/>
+</svg>

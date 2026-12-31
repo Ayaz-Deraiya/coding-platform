@@ -40,4 +40,17 @@ class JudgePipelineTest {
         assertEquals(0,result.passed());
         assertEquals(1,result.failedTestCase());
     }
+    @Test void partialEvaluationRunsEveryTestAndRespectsLimits() throws Exception {
+        SandboxRunner fake=(profile,argv,input,work,limits)->{
+            try {
+                assertEquals(1000,limits.wallMs());assertEquals(128,limits.memoryMiB());
+                Path out=Files.createTempFile(temp,"out",".txt"),err=Files.createTempFile(temp,"err",".txt");
+                Files.writeString(out,Files.readString(input));return new SandboxRunner.Result(0,out,err,1,1,1);
+            }catch(java.io.IOException ex){throw new IllegalStateException(ex);}
+        };
+        var job=new WorkerApplication.Job(UUID.randomUUID(),UUID.randomUUID(),1,UUID.randomUUID(),"python3","EXACT","print(input())","hash","hash",
+            List.of(new WorkerApplication.TestCase("001","wrong","expected"),new WorkerApplication.TestCase("002","ok","ok")),new WorkerApplication.Evaluation(1000,128,true));
+        var verdict=new JudgePipeline(fake).judge(job,Files.createDirectory(temp.resolve("partial")));
+        assertEquals("WRONG_ANSWER",verdict.name());assertEquals(1,verdict.passed());assertEquals(1,verdict.failedTestCase());
+    }
 }

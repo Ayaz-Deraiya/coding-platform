@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.bhantar.contest.contests.AttemptService;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -31,8 +32,9 @@ import jakarta.validation.constraints.NotNull;
 public class SubmissionController {
     private final JdbcTemplate db;
     private final Path root;
-    public SubmissionController(JdbcTemplate db, @Value("${app.artifact-root}") String root) {
-        this.db = db; this.root = Path.of(root).toAbsolutePath().normalize();
+    private final AttemptService attempts;
+    public SubmissionController(JdbcTemplate db, @Value("${app.artifact-root}") String root, AttemptService attempts) {
+        this.db = db; this.root = Path.of(root).toAbsolutePath().normalize(); this.attempts=attempts;
     }
     public record Submit(UUID contestId, @NotNull UUID problemId, @NotBlank String languageProfile,
                          @NotBlank String sourceCode) {}
@@ -55,13 +57,16 @@ public class SubmissionController {
             if (!requestHash.equals(old.get("request_sha256"))) throw new ResponseStatusException(HttpStatus.CONFLICT,"Idempotency key reused with different request");
             return Map.of("submissionId",old.get("id"),"status",old.get("state"),"submittedAt",old.get("submitted_at"));
         }
-        UUID revision;
+        UUID revision, workspace=null, attempt=null;
+        boolean privateAssessment=false;
         if (request.contestId() == null) {
-            revision = db.queryForList("SELECT current_revision_id FROM problems WHERE id=? AND status='PUBLISHED' AND visibility='PUBLIC' AND question_type='CODING'",UUID.class,request.problemId())
+            revision = db.queryForList("SELECT current_revision_id FROM problems WHERE id=? AND status='PUBLISHED' AND visibility='PUBLIC' AND workspace_id IS NULL AND question_type='CODING'",UUID.class,request.problemId())
                 .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,"Problem unavailable"));
         } else {
-            revision = db.queryForList("SELECT cp.problem_revision_id FROM contest_problems cp JOIN contests c ON c.id=cp.contest_id JOIN registrations r ON r.contest_id=c.id AND r.user_id=? AND r.status='ACTIVE' JOIN problem_revisions pr ON pr.id=cp.problem_revision_id WHERE cp.contest_id=? AND pr.problem_id=? AND c.status IN ('SCHEDULED','RUNNING') AND now()>=c.starts_at AND now()<c.ends_at",UUID.class,user,request.contestId(),request.problemId())
+            attempt=attempts.requireActive(request.contestId(),user);
+            Map<String,Object> assigned=db.queryForList("SELECT cp.problem_revision_id,c.workspace_id,c.visibility FROM contest_problems cp JOIN contests c ON c.id=cp.contest_id JOIN problem_revisions pr ON pr.id=cp.problem_revision_id JOIN problems p ON p.id=pr.problem_id WHERE cp.contest_id=? AND pr.problem_id=? AND p.question_type='CODING'",request.contestId(),request.problemId())
                 .stream().findFirst().orElseThrow(() -> new ResponseStatusException(HttpStatus.FORBIDDEN,"Contest submission unavailable"));
+            revision=(UUID)assigned.get("problem_revision_id"); workspace=(UUID)assigned.get("workspace_id"); privateAssessment="PRIVATE".equals(assigned.get("visibility"));
         }
         UUID submission = UUID.randomUUID(), job = UUID.randomUUID();
         Path folder = root.resolve("sources");
@@ -69,8 +74,8 @@ public class SubmissionController {
         Path file = folder.resolve(submission + ".txt");
         Files.write(file,source);
         try {
-            db.update("INSERT INTO submissions(id,user_id,contest_id,problem_revision_id,language_profile,source_key,source_sha256,idempotency_key,request_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
-                submission,user,request.contestId(),revision,request.languageProfile(),"sources/" + submission + ".txt",sourceHash,key,requestHash);
+            db.update("INSERT INTO submissions(id,user_id,contest_id,problem_revision_id,language_profile,source_key,source_sha256,idempotency_key,request_sha256,workspace_id,contest_attempt_id,private_assessment) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                submission,user,request.contestId(),revision,request.languageProfile(),"sources/" + submission + ".txt",sourceHash,key,requestHash,workspace,attempt,privateAssessment);
             db.update("INSERT INTO judge_jobs(id,submission_id,attempt_no,priority) VALUES (?,?,1,0)",job,submission);
             db.update("INSERT INTO outbox_events(id,aggregate_id,event_type,payload_json) VALUES (?,?,'SUBMISSION_QUEUED','{}'::jsonb)",UUID.randomUUID(),submission);
         } catch (Exception ex) { Files.deleteIfExists(file); throw ex; }

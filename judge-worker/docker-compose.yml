@@ -8,6 +8,7 @@ services:
     volumes:
       - /sys/fs/cgroup:/sys/fs/cgroup:rw
     environment:
-      BACKEND_URL: https://replace-with-your-backend-host.example
+      BACKEND_URL: ${BACKEND_URL:-https://replace-with-your-backend-host.example}
+      ALLOW_INSECURE_LOCAL_BACKEND: ${ALLOW_INSECURE_LOCAL_BACKEND:-false}
       WORKER_SHARED_TOKEN: change-this-worker-token-to-a-long-random-value-before-deploy
       WORKER_ID: worker-vm-1

@@ -1,0 +1,84 @@
+name: bhantar-assessment-final-test
+services:
+  postgres:
+    image: postgres:16.8
+    environment:
+      POSTGRES_DB: contest
+      POSTGRES_USER: contest
+      POSTGRES_PASSWORD: isolated-test-db
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U contest -d contest']
+      interval: 2s
+      retries: 20
+    volumes:
+      - test-db:/var/lib/postgresql/data
+  api:
+    image: bhantar-assessment-final-api:local
+    build: .
+    environment: &api-env
+      DATABASE_URL: jdbc:postgresql://postgres:5432/contest
+      DATABASE_USER: contest
+      DATABASE_PASSWORD: isolated-test-db
+      JWT_SECRET: isolated-test-jwt-secret-long-enough-for-hmac
+      WORKER_SHARED_TOKEN: change-this-worker-token-to-a-long-random-value-before-deploy
+      CORS_ORIGIN: http://localhost:3000
+      ARTIFACT_ROOT: /app/artifacts
+      ADMIN_EMAIL: assessment-admin@example.invalid
+      ADMIN_PASSWORD: isolated-test-admin-password
+      AI_ALLOW_LOCAL_TEST_PROVIDER: 'true'
+      AI_BASE_URL: http://ai-mock:8090/v1
+      NVIDIA_API_KEY: isolated-mock-key
+      PROCTORING_S3_ENDPOINT: ${TEST_EVIDENCE_ENDPOINT:-}
+      PROCTORING_S3_BUCKET: ${TEST_EVIDENCE_BUCKET:-}
+      PROCTORING_S3_ACCESS_KEY: ${TEST_EVIDENCE_ACCESS_KEY:-}
+      PROCTORING_S3_SECRET_KEY: ${TEST_EVIDENCE_SECRET_KEY:-}
+      SPRING_MAIL_HOST: ${TEST_SMTP_HOST:-}
+      SPRING_MAIL_PORT: '1025'
+      SMTP_AUTH: 'false'
+      SMTP_STARTTLS: 'false'
+      INVITATION_PUBLIC_URL: ${TEST_INVITATION_URL:-}
+      INVITATION_FROM: ${TEST_INVITATION_FROM:-}
+      EMAIL_VERIFICATION_ENABLED: ${TEST_EMAIL_VERIFICATION_ENABLED:-false}
+      VERIFICATION_FROM: ${TEST_VERIFICATION_FROM:-}
+    ports: ['127.0.0.1:18080:8080']
+    volumes: ['artifacts:/app/artifacts']
+    depends_on:
+      postgres: {condition: service_healthy}
+  api2:
+    image: bhantar-assessment-final-api:local
+    environment: *api-env
+    ports: ['127.0.0.1:18081:8080']
+    volumes: ['artifacts:/app/artifacts']
+    depends_on:
+      postgres: {condition: service_healthy}
+  ai-mock:
+    image: python:3.12-alpine
+    command: [python, /mock.py]
+    volumes: ['./scripts/mock-ai-provider.py:/mock.py:ro']
+    ports: ['127.0.0.1:18090:8090']
+  object-storage:
+    image: minio/minio:latest
+    command: [server, /data]
+    environment:
+      MINIO_ROOT_USER: isolated-object-test
+      MINIO_ROOT_PASSWORD: isolated-object-test-password
+    profiles: [storage]
+  mailpit:
+    image: axllent/mailpit:v1.31.1
+    ports: ['127.0.0.1:18085:8025']
+    profiles: [mail]
+  worker:
+    image: bhantar-assessment-final-worker:local
+    build: ../judge-worker
+    privileged: true
+    cgroup: host
+    volumes: ['/sys/fs/cgroup:/sys/fs/cgroup:rw']
+    environment:
+      BACKEND_URL: http://api:8080
+      ALLOW_INSECURE_LOCAL_BACKEND: 'true'
+      WORKER_SHARED_TOKEN: change-this-worker-token-to-a-long-random-value-before-deploy
+      WORKER_ID: assessment-test-worker
+    profiles: [judge]
+volumes:
+  test-db:
+  artifacts:

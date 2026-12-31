@@ -1,17 +1,791 @@
 openapi: 3.0.3
 info:
-  title: Contest Platform API
+  title: Online Judge API
   version: 0.1.0
-  description: Planned API contract. Only the health endpoint is implemented in this foundation.
+  description: Online judge and assessment platform API. Tenant identities are resolved from the authenticated user.
 servers:
   - url: /api/v1
 paths:
+  /interviews:
+    get:
+      summary: List the authenticated user's recent interview sessions
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Sessions owned by the authenticated user, newest first}
+        '401': {description: Authentication required}
+    post:
+      summary: Start a private 60-minute voice-preview session
+      security: [{bearerAuth: []}]
+      responses:
+        '201': {description: Created session and initial interviewer transcript turn}
+        '401': {description: Authentication required}
+  /interviews/{id}:
+    get:
+      summary: Read an owned interview and its transcript
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Interview session and ordered transcript}
+        '404': {description: Session unavailable}
+    delete:
+      summary: Permanently delete an owned interview and its transcript
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204': {description: Session and transcript deleted}
+        '404': {description: Session unavailable}
+  /interviews/{id}/turns:
+    post:
+      summary: Save a candidate transcript turn
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientTurnId, content]
+              properties:
+                clientTurnId: {type: string, format: uuid}
+                content: {type: string, minLength: 1, maxLength: 10000}
+      responses:
+        '200': {description: Updated session and transcript; repeated clientTurnId values are idempotent}
+        '404': {description: Session unavailable}
+  /interviews/{id}/complete:
+    post:
+      summary: Complete an owned voice-preview session
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Completed session and transcript}
+        '404': {description: Session unavailable}
+  /interview-management:
+    get:
+      summary: List interviews created in the authenticated workspace or by the Super Admin
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Candidate and invitation summaries; resume text is never included}
+        '403': {description: Workspace subscription is not active or role is unavailable}
+    post:
+      summary: Create an AI interview invitation and queue its email
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [details, resume]
+              properties:
+                details:
+                  type: object
+                  required: [candidateName, candidateEmail, roleTitle, jobDescription, durationSeconds, expiresInDays]
+                  properties:
+                    candidateName: {type: string, maxLength: 160}
+                    candidateEmail: {type: string, format: email, maxLength: 320}
+                    roleTitle: {type: string, maxLength: 200}
+                    jobDescription: {type: string, maxLength: 6000}
+                    durationSeconds: {type: integer, minimum: 900, maximum: 7200}
+                    expiresInDays: {type: integer, minimum: 1, maximum: 30}
+                resume: {type: string, format: binary, description: PDF only; server validates and extracts at most 20,000 characters from up to 30 pages}
+            encoding:
+              details:
+                contentType: application/json
+      responses:
+        '201': {description: Created invitation; the raw private token is only sent by email}
+        '400': {description: Invalid, oversized, encrypted, or textless resume PDF}
+        '403': {description: Active workspace subscription required}
+        '413': {description: Uploaded PDF or multipart request exceeds the configured size limit}
+        '503': {description: Email or AI provider is not configured}
+        '415': {description: The request must use multipart/form-data}
+  /interview-management/{id}:
+    get:
+      summary: Read an owned candidate transcript and recruiter-only AI review
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Candidate metadata, transcript, and review; resume text is excluded}
+        '404': {description: Interview unavailable}
+    delete:
+      summary: Permanently delete an interview, resume, transcript, and review
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '204': {description: Interview and associated data deleted}
+  /interview-management/{id}/resend:
+    post:
+      summary: Replace the pending invitation token and resend its email
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: New invitation email queued}
+        '409': {description: Interview already started, completed, or expired}
+  /interview-management/{id}/evaluate:
+    post:
+      summary: Queue or retry the human-reviewed interview summary
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: Review queued or already in progress}
+  /interviews/invitations:
+    get:
+      summary: Read a candidate's invitation and transcript using its private token
+      security: []
+      parameters:
+        - {in: header, name: X-Interview-Token, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      responses:
+        '200': {description: Candidate-safe interview metadata, transcript, and question-generation state; no recruiter assessment}
+        '404': {description: Invitation unavailable}
+  /interviews/invitations/start:
+    post:
+      summary: Start a private AI interview after explicit candidate consent
+      security: []
+      parameters:
+        - {in: header, name: X-Interview-Token, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [consent, monitoringConsent]
+              properties:
+                consent: {type: boolean}
+                monitoringConsent: {type: boolean}
+                cameraMetricsAiConsent: {type: boolean, description: Optional separate consent to analyze aggregated camera-event statistics; images, video, and audio are excluded}
+                preferredLanguageProfile: {type: string, enum: [c17-gcc, cpp20-gcc, java21, python3], description: Candidate-selected language for the coding exercise}
+      responses:
+        '201': {description: Starts immediately; the first question is generated asynchronously and its status is returned}
+        '400': {description: Candidate consent is required}
+  /interviews/invitations/turns:
+    post:
+      summary: Save an answer and enqueue the next adaptive interview question
+      security: []
+      parameters:
+        - {in: header, name: X-Interview-Token, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientTurnId, content]
+              properties:
+                clientTurnId: {type: string, format: uuid}
+                content: {type: string, minLength: 1, maxLength: 65536}
+      responses:
+        '200': {description: Saved answer and asynchronous question-generation state}
+  /interviews/invitations/code-complete:
+    post:
+      summary: Save a completed coding response and enqueue its contextual follow-up
+      security: []
+      parameters:
+        - {in: header, name: X-Interview-Token, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [turnId, clientTurnId, sourceCode]
+              properties:
+                turnId: {type: string, format: uuid}
+                clientTurnId: {type: string, format: uuid}
+                sourceCode: {type: string, minLength: 1, maxLength: 65536}
+      responses:
+        '200': {description: Saved coding response and asynchronous generation state}
+        '409': {description: Coding response is already complete or another response is being generated}
+  /interviews/invitations/clarifications:
+    post:
+      summary: Save a candidate clarification and answer it without closing the active coding task
+      security: []
+      parameters:
+        - {in: header, name: X-Interview-Token, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [turnId, clientTurnId, content]
+              properties:
+                turnId: {type: string, format: uuid}
+                clientTurnId: {type: string, format: uuid}
+                content: {type: string, minLength: 1, maxLength: 2000}
+      responses:
+        '200': {description: Saved clarification and asynchronous response state; the coding task remains active}
+  /interviews/invitations/retry-question:
+    post:
+      summary: Retry failed question or coding-task clarification generation
+      security: []
+      parameters:
+        - {in: header, name: X-Interview-Token, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      responses:
+        '200': {description: Retry queued or generation already in progress}
+  /interviews/invitations/complete:
+    post:
+      summary: Finish the interview and queue its recruiter-only review
+      security: []
+      parameters:
+        - {in: header, name: X-Interview-Token, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      responses:
+        '200': {description: Completed interview; evaluation is queued for human review}
+  /interviews/invitations/monitoring-events:
+    post:
+      summary: Record candidate-consented metadata-only interview monitoring events
+      security: []
+      parameters:
+        - {in: header, name: X-Interview-Token, required: true, schema: {type: string, minLength: 43, maxLength: 43}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [events]
+              properties:
+                events:
+                  type: array
+                  minItems: 1
+                  maxItems: 50
+                  items:
+                    type: object
+                    required: [id, type, startedAt, endedAt]
+                    properties:
+                      id: {type: string, format: uuid}
+                      type: {type: string, enum: [TAB_HIDDEN, FULLSCREEN_EXIT, CAMERA_INTERRUPTED, MICROPHONE_INTERRUPTED, LOW_LIGHT, FACE_ABSENCE, MULTIPLE_FACES, POSSIBLE_HEAD_TURN, SPEECH_RECOGNITION_INTERRUPTED]}
+                      startedAt: {type: integer, minimum: 0}
+                      endedAt: {type: integer, minimum: 0}
+                      confidence: {type: number, minimum: 0, maximum: 1}
+                      imageQuality: {type: number, minimum: 0, maximum: 1}
+      responses:
+        '200': {description: Number of newly stored events; metadata is retained for 30 days}
+        '403': {description: Candidate monitoring consent is required}
+        '409': {description: Interview is not active}
+  /admin/users:
+    get:
+      summary: List registered users (Super Admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, default: 0}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+        - {in: query, name: q, description: Case-insensitive substring search across handle and email, schema: {type: string, maxLength: 200}}
+      responses:
+        '200': {description: Paginated user identity and role flags}
+        '403': {description: Super Admin required}
+  /admin/users/export.csv:
+    get:
+      summary: Download registered users as CSV (Super Admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: query, name: q, description: Case-insensitive substring search across handle and email, schema: {type: string, maxLength: 200}}
+      responses:
+        '200':
+          description: CSV export of matching registered users
+          content:
+            text/csv:
+              schema: {type: string, format: binary}
+        '403': {description: Super Admin required}
+  /admin/subscriptions/accounts:
+    get:
+      summary: List active non-Super-Admin accounts for manual subscription assignment
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Accounts with optional workspace and subscription details}
+        '403': {description: Super Admin required}
+  /admin/subscriptions/accounts/{ownerId}:
+    get:
+      summary: Read an account's workspace, subscription and audit history
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: ownerId, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Account details; an unassigned account may not yet have a workspace}
+        '403': {description: Super Admin required}
+        '404': {description: Account unavailable}
+  /admin/subscriptions/accounts/{ownerId}/subscription:
+    put:
+      summary: Grant or modify a subscription and provision workspace access for an account
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: ownerId, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SubscriptionAssignment'}
+      responses:
+        '200': {description: Updated subscription and provisioned workspace}
+        '400': {description: Invalid or unavailable plan}
+        '403': {description: Super Admin required or account is protected}
+        '404': {description: Account unavailable}
+  /admin/users/{id}/contest-maker:
+    put:
+      summary: Grant or revoke Personal Contest Maker permission (Super Admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Enabled'}
+      responses:
+        '200': {description: Updated permission; grant creates or restores the user's workspace}
+        '403': {description: Super Admin required or protected account}
+        '404': {description: User unavailable}
+  /admin/users/{id}/status:
+    put:
+      summary: Suspend or enable a registered user (Super Admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/Enabled'}
+      responses:
+        '200': {description: Updated user status}
+        '403': {description: Super Admin required or protected account}
+        '404': {description: User unavailable}
+  /admin/audit:
+    get:
+      summary: View recent audit events (Super Admin)
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, default: 0}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+      responses:
+        '200': {description: Paginated audit events}
+        '403': {description: Super Admin required}
+  /contest-makers/me:
+    get:
+      summary: Resolve the authenticated contest maker's workspace
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Workspace ID and owner ID}
+        '401': {description: Invalid session or suspended account}
+        '403': {description: Contest Maker permission required}
+        '404': {description: Workspace unavailable}
+  /question-bank:
+    get:
+      summary: List the authenticated maker's private questions
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: query, name: offset, schema: {type: integer, minimum: 0, default: 0}}
+        - {in: query, name: limit, schema: {type: integer, minimum: 1, maximum: 100, default: 25}}
+      responses:
+        '200': {description: Private catalog page}
+        '403': {description: Contest Maker permission required}
+    post:
+      summary: Create a private question draft
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QuestionDraft'}
+      responses:
+        '201': {description: Created question and revision IDs}
+        '400': {description: Invalid metadata, public visibility, or inaccessible test bundle}
+        '403': {description: Contest Maker permission required}
+  /question-bank/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: View own private question (includes author-only answer metadata)
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Latest question revision and author metadata}
+        '404': {description: Question unavailable}
+    put:
+      summary: Create a new revision of own question
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/QuestionDraft'}
+      responses:
+        '200': {description: New immutable revision ID}
+        '404': {description: Question unavailable}
+    delete:
+      summary: Disable own question while preserving prior revisions
+      security: [{bearerAuth: []}]
+      responses:
+        '204': {description: Question removed from bank}
+        '404': {description: Question unavailable}
+  /question-bank/{id}/publish:
+    post:
+      summary: Publish a question within the owner's private bank
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Published revision ID}
+        '404': {description: Question unavailable}
+        '409': {description: Evaluation material is incomplete}
+  /question-bank/test-bundles/zip:
+    post:
+      summary: Upload a bounded, paired input/output ZIP into the owner's workspace
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: {type: string, format: binary}
+      responses:
+        '201': {description: Private test bundle ID and checksum}
+        '400': {description: Invalid ZIP}
+  /assessment-contests:
+    get:
+      summary: List owned private contests
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Ownership-scoped contest list}
+    post:
+      summary: Create a private contest draft with ordered problem IDs and marks
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssessmentDraft'}
+      responses:
+        '201': {description: Draft created}
+        '400': {description: Invalid schedule or inaccessible question}
+  /assessment-contests/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read an owned private contest and bound revisions
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Contest detail and ordered question snapshots}
+        '404': {description: Contest unavailable}
+    put:
+      summary: Update an owned unpublished contest
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssessmentDraft'}
+      responses:
+        '200': {description: Draft updated}
+        '409': {description: Published configuration is immutable}
+  /assessment-contests/{id}/invitations/preview:
+    post:
+      summary: Validate CSV or manual invitation records without changing the contest
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InvitationImport'}
+      responses:
+        '200': {description: Recipient rows with normalized email, status and counts}
+  /assessment-contests/{id}/invitations:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: List invitations for an owned contest
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Scoped invitation metadata}
+    post:
+      summary: Validate and import valid recipients into a draft contest
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/InvitationImport'}
+      responses:
+        '200': {description: Imported rows and one-time token for each unregistered recipient}
+  /assessment-contests/{id}/publish:
+    post:
+      summary: Freeze and schedule an owned private assessment
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Contest scheduled}
+        '409': {description: Invalid publication state}
+  /invitations:
+    get:
+      summary: List contests invited to the current user
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Authorized invitation and assessment details}
+  /invitations/redeem:
+    post:
+      summary: Redeem an expiring invitation bound to the authenticated email
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: {type: string, maxLength: 128}
+      responses:
+        '200': {description: Invitation accepted and registration activated}
+        '404': {description: Invalid, expired, or inaccessible invitation}
+  /attempts/{contest}/start:
+    post:
+      summary: Atomically reserve or reconnect an assessment seat
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: contest, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Active attempt identity and deadline, waiting, full, submitted or expired status}
+        '404': {description: Assessment unavailable}
+  /attempts/{contest}/heartbeat:
+    post:
+      summary: Renew an active attempt lease
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: contest, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Updated lease state}
+        '403': {description: Active attempt required}
+  /attempts/{contest}/finish:
+    post:
+      summary: Finalize the assessment and release its active seat
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: contest, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Final attempt state}
+  /repositories:
+    post:
+      summary: Publish a validated Python repository question
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [metadata, file]
+              properties:
+                metadata: {type: object, description: Repository question metadata, evaluation bundle, entrypoint and permitted paths}
+                file: {type: string, format: binary}
+      responses:
+        '201': {description: Immutable repository question revision}
+        '400': {description: Invalid archive, profile or test bundle}
+  /workspaces:
+    post:
+      summary: Initialize or reconnect to an isolated repository workspace
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contestId, problemId]
+              properties:
+                contestId: {type: string, format: uuid}
+                problemId: {type: string, format: uuid}
+      responses:
+        '200': {description: Workspace ID}
+        '403': {description: Active attempt required}
+  /workspaces/{id}:
+    get:
+      summary: Read own active workspace, original files and public tests
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '200': {description: Workspace files, edit policy and version}
+        '404': {description: Workspace unavailable}
+  /workspaces/{id}/files:
+    put:
+      summary: Save permitted source file with optimistic version checking
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, content, version]
+              properties:
+                path: {type: string, maxLength: 240}
+                content: {type: string, maxLength: 131072}
+                version: {type: integer, minimum: 0}
+      responses:
+        '200': {description: New workspace version}
+        '403': {description: Restricted file}
+        '409': {description: Stale workspace version}
+  /workspaces/{id}/runs:
+    post:
+      summary: Queue public tests for a source snapshot
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: Queued public test run IDs}
+        '409': {description: Public tests already running}
+  /workspaces/{id}/submit:
+    post:
+      summary: Queue a protected hidden-test evaluation for a repository snapshot
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+      responses:
+        '202': {description: Official submission ID}
+  /ai/requests:
+    post:
+      summary: Queue one context-bounded AI request for an active contestant
+      security: [{bearerAuth: []}]
+      parameters:
+        - {in: header, name: Idempotency-Key, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspaceId, question]
+              properties:
+                workspaceId: {type: string, format: uuid}
+                question: {type: string, maxLength: 2000}
+                openedFile: {type: string, maxLength: 240}
+                selectedCode: {type: string, maxLength: 2000}
+      responses:
+        '202': {description: Queued request ID and current queue status}
+        '409': {description: Another request is outstanding}
+        '429': {description: Request allowance exhausted}
+        '503': {description: Provider unavailable}
+  /ai/requests/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Poll own AI request including streamed response text and queue position
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Request status, text, position and estimated wait}
+        '404': {description: Request unavailable}
+    delete:
+      summary: Cancel own AI request before dispatch
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Cancelled request status}
+        '409': {description: Request already dispatched}
+  /proctoring/sessions:
+    post:
+      summary: Start or resume the current contestant monitoring session after consent
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Session identifier, policy and short-lived signing material}
+        '403': {description: Attempt unavailable}
+  /proctoring/sessions/{id}/events:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Report a signed, sequenced batch of browser monitoring events and metrics
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Acknowledged sequence and monitoring metrics}
+        '401': {description: Invalid signature}
+  /proctoring/sessions/{id}/photos:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Upload bounded JPEG evidence associated with a permitted monitoring event
+      security: [{bearerAuth: []}]
+      responses:
+        '201': {description: Encrypted evidence stored}
+        '429': {description: Evidence capture cooldown}
+  /proctoring/photos/{id}/view-link:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    post:
+      summary: Request an audited, short-lived evidence viewing link
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Restricted signed viewing path and expiration}
+        '404': {description: Evidence unavailable}
+  /analytics/contests/{id}:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read assessment totals and question analytics under workspace ownership or audited administrative support
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Aggregated assessment metrics}
+        '404': {description: Assessment unavailable}
+  /analytics/contests/{id}/participants:
+    parameters:
+      - {in: path, name: id, required: true, schema: {type: string, format: uuid}}
+    get:
+      summary: Read participant marks, completion and monitoring summaries
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {description: Paginated participant metrics}
   /auth/login:
     post:
       summary: Authenticate a user
       responses:
         '200': {description: Access token returned}
         '401': {description: Invalid credentials}
+        '403': {description: Email verification required}
+  /auth/register:
+    post:
+      summary: Request an email OTP for prospective account details
+      responses:
+        '202': {description: Registration challenge created without creating a user account}
+        '201': {description: Account created in environments with email verification disabled}
+        '409': {description: Email or handle already registered}
+        '429': {description: Resend cooldown}
+  /auth/register/verify:
+    post:
+      summary: Verify the emailed six-digit code and create the new account
+      responses:
+        '201': {description: Verified account created}
+        '400': {description: Invalid, expired or exhausted verification code}
+        '409': {description: Email or handle became unavailable}
+  /auth/verify-email:
+    post:
+      summary: Verify an unfinished account created by a previous application version
+      responses:
+        '200': {description: Email verified}
+        '400': {description: Invalid, expired, or exhausted verification code}
+  /auth/resend-verification:
+    post:
+      summary: Request another verification code using the pending account credentials
+      responses:
+        '200': {description: New verification code sent}
+        '429': {description: Resend cooldown}
+  /problems/repository:
+    get:
+      summary: List publicly available repository debugging practice questions
+      responses:
+        '200': {description: Published public repository catalog}
   /submissions:
     post:
       summary: Queue an official submission
@@ -34,3 +808,88 @@ paths:
       responses:
         '200': {description: Submission status}
         '404': {description: Not found or unavailable}
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+  schemas:
+    Enabled:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean}
+    SubscriptionAssignment:
+      type: object
+      required: [planKey, status, reason]
+      properties:
+        planKey: {type: string, enum: [TRIAL, STARTER, GROWTH, BUSINESS, ENTERPRISE]}
+        status: {type: string, enum: [TRIAL, ACTIVE, EXPIRED, SUSPENDED, REVOKED]}
+        startsAt: {type: string, format: date-time, nullable: true}
+        expiresAt: {type: string, format: date-time, nullable: true}
+        customPriceInr: {type: number, minimum: 0, nullable: true}
+        contestantLimit: {type: integer, minimum: 1, nullable: true}
+        candidateAttemptLimit: {type: integer, minimum: 1, nullable: true}
+        aiRequestLimit: {type: integer, minimum: 0, nullable: true}
+        storageLimitBytes: {type: integer, minimum: 0, nullable: true}
+        additionalCandidateAttempts: {type: integer, minimum: 0, nullable: true}
+        additionalAiRequests: {type: integer, minimum: 0, nullable: true}
+        reason: {type: string, minLength: 3, maxLength: 1000}
+    QuestionDraft:
+      type: object
+      required: [slug, statementMd]
+      properties:
+        slug: {type: string, maxLength: 160}
+        statementMd: {type: string, maxLength: 200000}
+        questionType: {type: string, enum: [CODING, MCQ]}
+        category: {type: string}
+        difficulty: {type: string, enum: [EASY, MEDIUM, HARD]}
+        visibility: {type: string, enum: [PRIVATE], default: PRIVATE}
+        mcqOptions: {type: array, items: {type: string}, maxItems: 10}
+        correctOptions: {type: array, items: {type: integer, minimum: 0}}
+        multipleCorrect: {type: boolean}
+        bundleId: {type: string, format: uuid, nullable: true}
+        topicTags: {type: array, maxItems: 20, items: {type: string, maxLength: 50}}
+        explanation: {type: string, maxLength: 20000}
+        starterCode: {type: object, additionalProperties: {type: string, maxLength: 16000}}
+        timeLimitMs: {type: integer, minimum: 100, maximum: 15000, default: 5000}
+        memoryLimitMiB: {type: integer, minimum: 64, maximum: 1024, default: 512}
+        partialScoring: {type: boolean, default: false}
+        positiveMarks: {type: integer, minimum: 0, maximum: 100000, default: 100}
+        negativeMarks: {type: integer, minimum: 0, maximum: 100000, default: 0}
+    AssessmentDraft:
+      type: object
+      required: [slug, title, startsAt, endsAt, attemptDurationSeconds, maxParticipants]
+      properties:
+        slug: {type: string, maxLength: 160}
+        title: {type: string, maxLength: 160}
+        description: {type: string}
+        instructions: {type: string}
+        startsAt: {type: string, format: date-time}
+        endsAt: {type: string, format: date-time}
+        attemptDurationSeconds: {type: integer, minimum: 60}
+        maxParticipants: {type: integer, minimum: 1}
+        randomizeQuestions: {type: boolean}
+        randomizeOptions: {type: boolean}
+        proctoringPolicy: {type: object, description: Configurable browser monitoring policy}
+        questions:
+          type: array
+          items:
+            type: object
+            required: [problemId, points]
+            properties:
+              problemId: {type: string, format: uuid}
+              points: {type: integer, minimum: 0}
+              negativePoints: {type: integer, minimum: 0, maximum: 100000}
+              partialScoring: {type: boolean}
+    InvitationImport:
+      type: object
+      properties:
+        csv: {type: string, maxLength: 200000}
+        recipients:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            properties:
+              email: {type: string, format: email}
+              userId: {type: string, format: uuid}
+              name: {type: string}

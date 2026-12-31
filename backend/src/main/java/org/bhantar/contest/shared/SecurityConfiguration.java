@@ -17,7 +17,9 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtValidators;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.bhantar.contest.auth.CurrentIdentity;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
@@ -31,15 +33,20 @@ public class SecurityConfiguration {
         if (bytes.length < 32) throw new IllegalArgumentException("JWT_SECRET must be at least 32 bytes");
         return new SecretKeySpec(bytes, "HmacSHA256");
     }
-    @Bean JwtDecoder jwtDecoder(SecretKey key) { return NimbusJwtDecoder.withSecretKey(key).build(); }
+    @Bean JwtDecoder jwtDecoder(SecretKey key) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key).build();
+        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer("contest-platform"));
+        return decoder;
+    }
     @Bean JwtEncoder jwtEncoder(SecretKey key) { return new NimbusJwtEncoder(new ImmutableSecret<>(key)); }
     @Bean PasswordEncoder passwordEncoder() { return new BCryptPasswordEncoder(); }
-    @Bean JwtAuthenticationConverter jwtAuthenticationConverter() {
+    @Bean JwtAuthenticationConverter jwtAuthenticationConverter(CurrentIdentity identities) {
         JwtAuthenticationConverter converter = new JwtAuthenticationConverter();
         converter.setJwtGrantedAuthoritiesConverter(jwt -> {
-            Object raw = jwt.getClaim("roles");
-            if (!(raw instanceof java.util.List<?> roles)) return java.util.List.of();
-            return roles.stream().map(Object::toString).map(role -> (GrantedAuthority)new SimpleGrantedAuthority("ROLE_" + role)).toList();
+            java.util.UUID userId;
+            try { userId = java.util.UUID.fromString(jwt.getSubject()); }
+            catch (IllegalArgumentException | NullPointerException ex) { throw CurrentIdentity.unavailable(); }
+            return identities.roles(userId).stream().map(role -> (GrantedAuthority)new SimpleGrantedAuthority("ROLE_" + role)).toList();
         });
         return converter;
     }
@@ -47,15 +54,18 @@ public class SecurityConfiguration {
             @Value("${app.cors-origin}") String origin) throws Exception {
         CorsConfiguration cors = new CorsConfiguration();
         cors.setAllowedOrigins(java.util.List.of(origin));
-        cors.setAllowedMethods(java.util.List.of("GET","POST","DELETE","OPTIONS"));
-        cors.setAllowedHeaders(java.util.List.of("Authorization","Content-Type","Idempotency-Key"));
+        cors.setAllowedMethods(java.util.List.of("GET","POST","PUT","PATCH","DELETE","OPTIONS"));
+        cors.setAllowedHeaders(java.util.List.of("Authorization","Content-Type","Idempotency-Key","X-Interview-Token"));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", cors);
         return http.csrf(csrf -> csrf.disable()).cors(c -> c.configurationSource(source))
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers("/actuator/health", "/api/v1/auth/register", "/api/v1/auth/login", "/api/v1/problems", "/api/v1/contests").permitAll()
+                .requestMatchers("/actuator/health", "/api/v1/auth/register", "/api/v1/auth/register/verify", "/api/v1/auth/login", "/api/v1/auth/verify-email", "/api/v1/auth/resend-verification", "/api/v1/interviews/invitations/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/problems", "/api/v1/contests", "/api/v1/workspaces/frameworks", "/api/v1/subscriptions/plans").permitAll()
+                .requestMatchers(HttpMethod.GET, "/api/v1/proctoring/photos/*/view").permitAll()
                 .requestMatchers(HttpMethod.GET,"/api/v1/problems/*","/api/v1/problems/*/*","/api/v1/contests/*","/api/v1/contests/*/standings","/api/v1/users/*","/api/v1/users/*/submissions","/api/v1/users/*/submissions/*","/api/v1/users/by-submission/*").permitAll()
                 .requestMatchers("/api/v1/internal/**").permitAll()
+                .requestMatchers("/api/v1/admin/**").hasRole("SUPER_ADMIN")
                 .anyRequest().authenticated())
             .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(converter))).build();
     }

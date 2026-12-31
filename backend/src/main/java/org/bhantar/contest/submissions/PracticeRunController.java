@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
+import org.bhantar.contest.contests.AttemptService;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -30,11 +31,12 @@ import jakarta.validation.constraints.NotNull;
 public class PracticeRunController {
     private final JdbcTemplate db;
     private final byte[] workerToken;
-    public PracticeRunController(JdbcTemplate db, @Value("${app.worker-token}") String token) {
-        this.db=db; this.workerToken=token.getBytes(StandardCharsets.UTF_8);
+    private final AttemptService attempts;
+    public PracticeRunController(JdbcTemplate db, @Value("${app.worker-token}") String token, AttemptService attempts) {
+        this.db=db; this.workerToken=token.getBytes(StandardCharsets.UTF_8); this.attempts=attempts;
     }
     public record RunRequest(@NotNull UUID problemId, @NotBlank String languageProfile,
-                             @NotBlank String sourceCode, String input, String expected) {}
+                             @NotBlank String sourceCode, String input, String expected, UUID contestId) {}
     public record RunResult(UUID leaseToken, String verdict, String sourceSha256,
                             String testManifestSha256, String actualOutput, String errorOutput) {}
     private void worker(String supplied) {
@@ -52,11 +54,18 @@ public class PracticeRunController {
             input.getBytes(StandardCharsets.UTF_8).length>65536 ||
             (expected!=null && expected.getBytes(StandardCharsets.UTF_8).length>65536))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Run input too large");
-        UUID revision=db.queryForList("SELECT current_revision_id FROM problems WHERE id=? AND status='PUBLISHED' AND visibility='PUBLIC' AND question_type='CODING'",UUID.class,request.problemId())
-            .stream().findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Problem unavailable"));
+        UUID user=UUID.fromString(auth.getName()), attempt=null, revision;
+        if(request.contestId()==null) {
+            revision=db.queryForList("SELECT current_revision_id FROM problems WHERE id=? AND status='PUBLISHED' AND visibility='PUBLIC' AND workspace_id IS NULL AND question_type='CODING'",UUID.class,request.problemId())
+                .stream().findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Problem unavailable"));
+        } else {
+            attempt=attempts.requireActive(request.contestId(),user);
+            revision=db.queryForList("SELECT cp.problem_revision_id FROM contest_problems cp JOIN problem_revisions r ON r.id=cp.problem_revision_id JOIN problems p ON p.id=r.problem_id WHERE cp.contest_id=? AND p.id=? AND p.question_type='CODING'",UUID.class,request.contestId(),request.problemId())
+                .stream().findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND,"Problem unavailable"));
+        }
         UUID id=UUID.randomUUID();
-        db.update("INSERT INTO practice_runs(id,user_id,problem_revision_id,language_profile,source_code,source_sha256,input_text,expected_text,test_sha256) VALUES (?,?,?,?,?,?,?,?,?)",
-            id,UUID.fromString(auth.getName()),revision,request.languageProfile(),request.sourceCode(),hash(request.sourceCode()),input,expected,hash(input+"\u0000"+(expected==null?"":expected)));
+        db.update("INSERT INTO practice_runs(id,user_id,problem_revision_id,language_profile,source_code,source_sha256,input_text,expected_text,test_sha256,contest_attempt_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            id,user,revision,request.languageProfile(),request.sourceCode(),hash(request.sourceCode()),input,expected,hash(input+"\u0000"+(expected==null?"":expected)),attempt);
         return Map.of("runId",id,"state","QUEUED");
     }
     @GetMapping("/runs/{id}")
@@ -71,20 +80,25 @@ public class PracticeRunController {
     @PostMapping("/internal/runs/claim")
     @Transactional
     public ResponseEntity<WorkerController.Job> claim(@RequestHeader("X-Worker-Token") String supplied,
-                                                       @RequestHeader("X-Worker-Id") String workerId) {
+                                                       @RequestHeader("X-Worker-Id") String workerId,
+                                                       @RequestHeader(value="X-Repository-Worker",required=false) String repositoryWorker,
+                                                       @RequestHeader(value="X-Assessment-Worker",required=false) String assessmentWorker) {
         worker(supplied);
         if (workerId.isBlank() || workerId.length()>100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         db.update("UPDATE practice_runs SET state='FINISHED',verdict='INFRA_FAILURE',finished_at=now() WHERE state='LEASED' AND lease_until<now() AND attempts>=3");
         UUID lease=UUID.randomUUID();
-        List<Map<String,Object>> rows=db.queryForList("WITH next AS (SELECT id FROM practice_runs WHERE state='QUEUED' OR (state='LEASED' AND lease_until<now() AND attempts<3) ORDER BY created_at FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE practice_runs p SET state='LEASED',lease_owner=?,lease_token=?,lease_until=now()+interval '120 seconds',attempts=p.attempts+1 FROM next WHERE p.id=next.id RETURNING p.id,p.language_profile,p.source_code,p.source_sha256,p.input_text,p.expected_text,p.test_sha256,p.attempts",workerId,lease);
+        boolean modern="true".equals(assessmentWorker);
+        List<Map<String,Object>> rows=db.queryForList("WITH next AS (SELECT p.id FROM practice_runs p JOIN problem_revisions r ON r.id=p.problem_revision_id WHERE (p.state='QUEUED' OR (p.state='LEASED' AND p.lease_until<now() AND p.attempts<3)) AND (p.language_profile NOT LIKE 'repository-%' OR ?) AND (NOT r.advanced_evaluation OR ?) ORDER BY p.created_at FOR UPDATE OF p SKIP LOCKED LIMIT 1) UPDATE practice_runs p SET state='LEASED',lease_owner=?,lease_token=?,lease_until=now()+interval '120 seconds',attempts=p.attempts+1 FROM next WHERE p.id=next.id RETURNING p.id,p.language_profile,p.source_code,p.source_sha256,p.input_text,p.expected_text,p.test_sha256,p.attempts,p.problem_revision_id","true".equals(repositoryWorker),modern,workerId,lease);
         if (rows.isEmpty()) return ResponseEntity.noContent().build();
         Map<String,Object> row=rows.get(0);
         UUID id=(UUID)row.get("id");
         String expected=(String)row.get("expected_text");
+        WorkerController.Evaluation evaluation=null;
+        if(modern&&!((String)row.get("language_profile")).startsWith("repository-")){Map<String,Object> limits=db.queryForMap("SELECT advanced_evaluation,coalesce((limits_json->>'timeLimitMs')::int,5000) AS time_limit,coalesce((limits_json->>'memoryLimitMiB')::int,512) AS memory_limit FROM problem_revisions WHERE id=?",row.get("problem_revision_id"));if(Boolean.TRUE.equals(limits.get("advanced_evaluation")))evaluation=new WorkerController.Evaluation(((Number)limits.get("time_limit")).intValue(),((Number)limits.get("memory_limit")).intValue(),false);}
         return ResponseEntity.ok(new WorkerController.Job(id,id,((Number)row.get("attempts")).intValue(),lease,
             (String)row.get("language_profile"),expected==null?"NONE":"EXACT",(String)row.get("source_code"),
             (String)row.get("source_sha256"),(String)row.get("test_sha256"),
-            List.of(new WorkerController.TestCase("custom",(String)row.get("input_text"),expected==null?"":expected))));
+            List.of(new WorkerController.TestCase("custom",(String)row.get("input_text"),expected==null?"":expected)),evaluation));
     }
     @PostMapping("/internal/runs/{id}/heartbeat")
     public void heartbeat(@PathVariable UUID id,@RequestHeader("X-Worker-Token") String supplied,

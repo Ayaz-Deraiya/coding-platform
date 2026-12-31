@@ -2,5 +2,12 @@ name: bhantar-judge-frontend
 services:
   frontend:
     build: .
+    restart: unless-stopped
     ports:
       - "3000:80"
+    networks:
+      - backend
+networks:
+  backend:
+    name: bhantar-judge-backend_default
+    external: true

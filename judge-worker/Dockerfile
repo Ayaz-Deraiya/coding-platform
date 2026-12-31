@@ -1,6 +1,8 @@
 FROM maven:3.9.9-eclipse-temurin-21 AS java-build
 WORKDIR /src
 COPY pom.xml .
+COPY framework-pom.xml .
+RUN --mount=type=cache,target=/root/.m2 mvn -B -f framework-pom.xml dependency:copy-dependencies -DoutputDirectory=/spring-runtime
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2 mvn -B package dependency:copy-dependencies -DoutputDirectory=target/dependency
 
@@ -16,6 +18,10 @@ RUN git clone --depth 1 --branch 3.6 https://github.com/google/nsjail.git /opt/n
 RUN mkdir -p /sandbox-root/usr /sandbox-root/lib /sandbox-root/lib64 /sandbox-root/bin /sandbox-root/dev /sandbox-root/work /sandbox-root/tmp /sandbox-root/etc/java-21-openjdk /worker \
     && chmod 1777 /sandbox-root/tmp \
     && touch /sandbox-root/dev/null /sandbox-root/dev/urandom
+RUN apt-get update && apt-get install -y --no-install-recommends python3-fastapi python3-httpx python3-pytest nodejs npm \
+    && npm install --prefix /usr/share/online-judge/node --omit=dev express@4.21.2 node-mocks-http@1.16.2 \
+    && rm -rf /var/lib/apt/lists/* /root/.npm
+COPY --from=java-build /spring-runtime /usr/share/online-judge/spring
 COPY --from=java-build /src/target/classes /worker/classes
 COPY --from=java-build /src/target/dependency /worker/lib
 COPY seccomp.policy /worker/seccomp.policy

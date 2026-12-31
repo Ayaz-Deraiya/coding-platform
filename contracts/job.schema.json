@@ -8,13 +8,21 @@
     "submissionId": {"type": "string", "format": "uuid"},
     "attemptNo": {"type": "integer", "minimum": 1},
     "leaseToken": {"type": "string", "format": "uuid"},
-    "languageProfile": {"enum": ["c17-gcc", "cpp20-gcc", "java21", "python3"]},
+    "languageProfile": {"enum": ["c17-gcc", "cpp20-gcc", "java21", "python3", "repository-python3", "repository-fastapi", "repository-springboot", "repository-express"]},
     "checkerType": {"enum": ["EXACT", "TOKENS"]},
-    "sourceCode": {"type": "string", "maxLength": 65536},
+    "sourceCode": {"type": "string"},
     "sourceSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
     "testManifestSha256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+    "evaluation": {"type": "object", "additionalProperties": false,
+      "required": ["timeLimitMs", "memoryLimitMiB", "partialScoring"], "properties": {
+        "timeLimitMs": {"type": "integer", "minimum": 100, "maximum": 15000},
+        "memoryLimitMiB": {"type": "integer", "minimum": 64, "maximum": 1024},
+        "partialScoring": {"type": "boolean"}}},
     "tests": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false,
       "required": ["id", "input", "expected"], "properties": {
         "id": {"type": "string"}, "input": {"type": "string"}, "expected": {"type": "string"}}}}
-  }
+  },
+  "if": {"properties": {"languageProfile": {"enum": ["repository-python3", "repository-fastapi", "repository-springboot", "repository-express"]}}},
+  "then": {"properties": {"sourceCode": {"maxLength": 12582912}, "tests": {"maxItems": 20}}},
+  "else": {"properties": {"sourceCode": {"maxLength": 65536}}}
 }

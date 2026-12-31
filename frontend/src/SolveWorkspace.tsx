@@ -4,11 +4,14 @@ import { cpp } from '@codemirror/lang-cpp';
 import { java } from '@codemirror/lang-java';
 import { python } from '@codemirror/lang-python';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { keymap } from '@codemirror/view';
+import { EditorState } from '@codemirror/state';
+import { indentUnit } from '@codemirror/language';
+import { EditorView, keymap } from '@codemirror/view';
+import { usePreferences } from './preferences';
 import { indentWithTab } from '@codemirror/commands';
 
-type Problem = { id: string; slug: string; statement_md: string; question_type?: string; category?: string; difficulty?: string; mcq_options?: string[] | string; mcq_multiple?: boolean };
-type Submission = { id: string; problem_id: string; submitted_at: string; state: string; verdict: string | null; language_profile: string; passed_tests?: number | null; total_tests?: number | null; failed_test_case?: number | null; source_code?: string };
+type Problem = { id: string; slug: string; statement_md: string; question_type?: string; category?: string; difficulty?: string; mcq_options?: string[] | string; mcq_multiple?: boolean;starter_code?:string|Record<string,string>;topic_tags?:string;limits_json?:string };
+type Submission = { contest_id?:string|null; id: string; problem_id: string; submitted_at: string; state: string; verdict: string | null; language_profile: string; passed_tests?: number | null; total_tests?: number | null; failed_test_case?: number | null; source_code?: string };
 type Run = { id: string; state: string; verdict?: string | null; input_text?: string; expected_text?: string | null; actual_output?: string | null; error_output?: string | null };
 type Testcase = { key: number; input: string; expected: string; run?: Run; error?: string };
 type Api = (path: string, options?: RequestInit) => Promise<any>;
@@ -18,7 +21,7 @@ const starter: Record<string, string> = {
   java21: 'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        Scanner in = new Scanner(System.in);\n        // Read input and print your answer.\n    }\n}\n',
   python3: '# Read input and print your answer.\n\n',
 };
-const draftKey = (id: string, lang: string) => `judge-draft:${id}:${lang}`;
+const draftKey = (id: string, lang: string,owner:string,contest:string|null) => `judge-draft:${owner}:${contest||'practice'}:${id}:${lang}`;
 const verdictClass = (value?: string | null) => value === 'ACCEPTED' || value === 'EXECUTED' ? 'good' : value ? 'bad' : 'waiting';
 const label = (value?: string | null) => value ? value.toLowerCase().split('_').map(word=>word[0].toUpperCase()+word.slice(1)).join(' ') : 'Judging';
 const languageName = (value: string) => ({'cpp20-gcc':'C++20','c17-gcc':'C17',java21:'Java 21',python3:'Python 3'}[value] || value);
@@ -50,25 +53,31 @@ function examplesFromStatement(value:string) {
     return input!=null && output!=null ? {name:`Case ${index+1}`,input:input+'\n',expected:output+'\n'} : null;
   }).filter((item):item is {name:string;input:string;expected:string}=>item!==null);
 }
-function Statement({value}:{value:string}) {
+export function Statement({value}:{value:string}) {
   return <div className="statement-sections">{statementSections(value).map((section,index)=><section key={index} className="statement-section"><h2>{section.title}</h2>{section.body.trim().split(/\n\s*\n/).map((block,i)=>{
     const lines=block.trim().split('\n');
+    const fenced=block.trim().match(/^```[^\n]*\n([\s\S]*?)\n```$/);if(fenced)return <pre className="statement-code" key={i}>{fenced[1]}</pre>;
+    if(lines.every(line=>/^\s*-\s+/.test(line)))return <ul key={i} className="statement-list">{lines.map((line,j)=><li key={j}>{inlineCode(line.replace(/^\s*-\s+/,''))}</li>)}</ul>;
     return <div key={i} className={lines.some(line=>/^###\s+Example/.test(line))?'example-card':'statement-block'}>{lines.map((line,j)=>{
       const example=line.match(/^###\s+(.+)$/);
       const field=line.match(/^(?:\*\*)?(Input|Output)(?:\*\*)?:?\s*(.*)$/);
+      const image=line.trim().match(/^!\[([^\]]{0,160})\]\((data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+)\)$/);
+      if(image)return <img key={j} src={image[2]} alt={image[1]} className="statement-image" loading="lazy"/>;
       return example?<h3 key={j}>{example[1]}</h3>:field?<p key={j} className="example-field"><strong>{field[1]}</strong><span>{inlineCode(field[2])}</span></p>:<p key={j}>{inlineCode(line)}</p>;
     })}</div>;
   })}</section>)}</div>;
 }
 
-type WorkspaceProps={problem:Problem;contestId:string|null;canRun:boolean;api:Api;onBack:()=>void};
+type WorkspaceProps={problem:Problem;contestId:string|null;canRun:boolean;api:Api;onBack:()=>void;draftOwner?:string};
 export default function SolveWorkspace(props:WorkspaceProps) {
   return props.problem.question_type==='MCQ' ? <McqWorkspace {...props}/> : <CodingWorkspace {...props}/>;
 }
 
-function CodingWorkspace({problem,contestId,canRun,api,onBack}:WorkspaceProps) {
-  const [language,setLanguage] = useState('cpp20-gcc');
-  const [source,setSource] = useState(() => localStorage.getItem(draftKey(problem.id,'cpp20-gcc')) ?? starter['cpp20-gcc']);
+function CodingWorkspace({problem,contestId,canRun,api,onBack,draftOwner='anonymous'}:WorkspaceProps) {
+  const {preferences,editorTheme}=usePreferences();
+  const starters=useMemo(()=>{try{return {...starter,...(typeof problem.starter_code==='string'?JSON.parse(problem.starter_code):problem.starter_code||{})};}catch{return starter;}},[problem.starter_code]);
+  const [language,setLanguage] = useState<string>(preferences.defaultLanguage);
+  const [source,setSource] = useState(() => localStorage.getItem(draftKey(problem.id,preferences.defaultLanguage,draftOwner,contestId)) ?? starters[preferences.defaultLanguage]);
   const onEditorChange=useCallback((value:string)=>setSource(value),[]);
   const [tab,setTab] = useState<'description'|'testcase'|'submissions'|'submission'>('description');
   const examples=useMemo(()=>examplesFromStatement(problem.statement_md),[problem.statement_md]);
@@ -79,12 +88,12 @@ function CodingWorkspace({problem,contestId,canRun,api,onBack}:WorkspaceProps) {
   const [opened,setOpened] = useState<Submission|null>(null);
   const [busy,setBusy] = useState(false);
   const [notice,setNotice] = useState('');
-  const extensions = useMemo(() => [language === 'python3' ? python() : language === 'java21' ? java() : cpp(), keymap.of([indentWithTab])], [language]);
-  useEffect(() => { localStorage.setItem(draftKey(problem.id,language),source); },[problem.id,language,source]);
-  useEffect(() => { setLanguage('cpp20-gcc'); setSource(localStorage.getItem(draftKey(problem.id,'cpp20-gcc')) ?? starter['cpp20-gcc']); setTab('description'); setOpened(null); },[problem.id]);
+  const extensions = useMemo(() => [language === 'python3' ? python() : language === 'java21' ? java() : cpp(), keymap.of([indentWithTab]),indentUnit.of('    '),EditorState.tabSize.of(4),...(preferences.wordWrap?[EditorView.lineWrapping]:[])], [language,preferences.wordWrap]);
+  useEffect(() => { localStorage.setItem(draftKey(problem.id,language,draftOwner,contestId),source); },[problem.id,language,source,draftOwner,contestId]);
+  useEffect(() => { setLanguage(preferences.defaultLanguage); setSource(localStorage.getItem(draftKey(problem.id,preferences.defaultLanguage,draftOwner,contestId)) ?? starters[preferences.defaultLanguage]);setTab('description');setOpened(null); },[problem.id,draftOwner,contestId]);
   async function refreshSubmissions() {
     if (!canRun) return;
-    try { const rows:Submission[] = await api('/submissions'); setSubmissions(rows.filter(row => row.problem_id === problem.id)); }
+    try { const rows:Submission[] = await api('/submissions'); setSubmissions(rows.filter(row => row.problem_id === problem.id && (row.contest_id||null)===contestId)); }
     catch (error) { setNotice(String(error)); }
   }
   useEffect(() => { if (canRun) void refreshSubmissions(); },[canRun,problem.id]);
@@ -99,7 +108,7 @@ function CodingWorkspace({problem,contestId,canRun,api,onBack}:WorkspaceProps) {
     })); },1400);
     return () => window.clearInterval(timer);
   },[pending]);
-  function selectLanguage(value:string) { setLanguage(value); setSource(localStorage.getItem(draftKey(problem.id,value)) ?? starter[value]); }
+  function selectLanguage(value:string) { setLanguage(value); setSource(localStorage.getItem(draftKey(problem.id,value,draftOwner,contestId)) ?? starters[value]); }
   function updateCase(field:'input'|'expected',value:string) { setCases(old=>old.map((item,index)=>index===activeCase ? {...item,[field]:value,run:undefined,error:undefined} : item)); }
   function addCase() { if (cases.length>=5) return; setCases(old=>[...old,{key:Math.max(...old.map(item=>item.key))+1,input:'',expected:''}]); setActiveCase(cases.length); }
   function removeCase() { if (cases.length<=1) return; setCases(old=>old.filter((_,index)=>index!==activeCase)); setActiveCase(Math.max(0,activeCase-1)); }
@@ -124,7 +133,7 @@ function CodingWorkspace({problem,contestId,canRun,api,onBack}:WorkspaceProps) {
         setTab('testcase');
         await Promise.all(cases.map(async item=>{
           try {
-            const data=await api('/runs',{method:'POST',body:JSON.stringify({problemId:problem.id,languageProfile:language,sourceCode:source,input:item.input,expected:item.expected})});
+            const data=await api('/runs',{method:'POST',body:JSON.stringify({problemId:problem.id,contestId,languageProfile:language,sourceCode:source,input:item.input,expected:item.expected})});
             setCases(old=>old.map(row=>row.key===item.key ? {...row,run:{id:data.runId,state:'QUEUED'},error:undefined} : row));
           } catch (error) { setCases(old=>old.map(row=>row.key===item.key ? {...row,error:String(error)} : row)); }
         }));
@@ -145,7 +154,7 @@ function CodingWorkspace({problem,contestId,canRun,api,onBack}:WorkspaceProps) {
       <div className="workspace-left-body">
         {tab==='description' && <div className="workspace-description"><button className="workspace-back" onClick={onBack}>{contestId?'← Back to contest problems':'← All problems'}</button><h1>{problem.slug.split('-').map(word=>word[0]?.toUpperCase()+word.slice(1)).join(' ')}</h1><Statement value={problem.statement_md}/></div>}
         {tab==='submissions' && <div className="workspace-submissions"><div className="workspace-section-title"><h2>My submissions</h2><button onClick={()=>void refreshSubmissions()}>Refresh</button></div>{!canRun ? <div className="workspace-empty">Sign in to view your submissions.</div> : submissions.length===0 ? <div className="workspace-empty">No submissions for this problem yet.</div> : <div className="submission-list">{submissions.map(row=><button key={row.id} className={'submission-row '+(opened?.id===row.id?'active':'')} onClick={()=>void openSubmission(row)}><span className={'status-mark '+verdictClass(row.verdict)}>{row.verdict==='ACCEPTED'?'✓':row.verdict?'×':'…'}</span><span><strong className={verdictClass(row.verdict)}>{label(row.verdict)}</strong><small>{new Date(row.submitted_at).toLocaleString()} · {languageName(row.language_profile)}</small></span><span className="submission-arrow">›</span></button>)}</div>}</div>}
-        {tab==='submission' && opened && <div className="workspace-submissions submission-view"><div className="workspace-section-title"><h2>Submission details</h2><span className={'result-pill '+verdictClass(opened.verdict)}>{label(opened.verdict)}</span></div><p className="submission-summary">{opened.passed_tests!=null ? `${opened.passed_tests} / ${opened.total_tests} test cases passed` : 'Judging in progress'}</p>{opened.verdict==='WRONG_ANSWER' && opened.failed_test_case!=null && <div className="failed-test-case" role="status"><strong>Wrong Answer</strong><span>Failed on test case {opened.failed_test_case}</span></div>}<button className="restore-code" onClick={restoreSubmission}>Use code in editor →</button><div className="submitted-code-head">Submitted code · {languageName(opened.language_profile)}</div><CodeMirror value={opened.source_code ?? ''} theme={oneDark} extensions={[opened.language_profile==='python3'?python():opened.language_profile==='java21'?java():cpp()]} editable={false} basicSetup={{lineNumbers:true,foldGutter:false}}/></div>}
+        {tab==='submission' && opened && <div className="workspace-submissions submission-view"><div className="workspace-section-title"><h2>Submission details</h2><span className={'result-pill '+verdictClass(opened.verdict)}>{label(opened.verdict)}</span></div><p className="submission-summary">{opened.passed_tests!=null ? `${opened.passed_tests} / ${opened.total_tests} test cases passed` : 'Judging in progress'}</p>{opened.verdict==='WRONG_ANSWER' && opened.failed_test_case!=null && <div className="failed-test-case" role="status"><strong>Wrong Answer</strong><span>Failed on test case {opened.failed_test_case}</span></div>}<button className="restore-code" onClick={restoreSubmission}>Use code in editor →</button><div className="submitted-code-head">Submitted code · {languageName(opened.language_profile)}</div><CodeMirror value={opened.source_code ?? ''} theme={editorTheme==='dark'?oneDark:'light'} extensions={[opened.language_profile==='python3'?python():opened.language_profile==='java21'?java():cpp()]} editable={false} basicSetup={{lineNumbers:true,foldGutter:false}}/></div>}
         {tab==='testcase' && <div className="workspace-testcase">
           <div className="workspace-section-title"><h2>Testcases</h2></div>
           <div className="example-tabs" aria-label="Testcases">{cases.map((item,index)=><button key={item.key} className={(activeCase===index?'selected ':'')+(item.error?'bad':verdictClass(item.run?.verdict))} onClick={()=>setActiveCase(index)}>Case {index+1}{item.run?.state==='FINISHED' ? item.run.verdict==='ACCEPTED'||item.run.verdict==='EXECUTED'?' ✓':' ×' : item.error?' ×':''}</button>)}<button className="add-case" disabled={cases.length>=5} onClick={addCase}>+ Add case</button></div>
@@ -157,7 +166,7 @@ function CodingWorkspace({problem,contestId,canRun,api,onBack}:WorkspaceProps) {
         </div>}
       </div>
     </section>
-    <section className="workspace-right"><div className="code-panel-head"><div><span className="editor-symbol">⌘</span><strong>Code</strong></div><div className="code-head-actions"><button className="reset-code" onClick={()=>{setSource(starter[language]);setNotice('');}}>↺ Reset code</button><select aria-label="Language" value={language} onChange={event=>selectLanguage(event.target.value)}><option value="cpp20-gcc">C++20</option><option value="c17-gcc">C17</option><option value="java21">Java 21</option><option value="python3">Python 3</option></select></div></div><div className="workspace-editor" onKeyDownCapture={event=>{if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&event.key==="'"){event.preventDefault();void execute('run');}else if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void execute('submit');}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();setNotice('Draft saved in this browser.');}}}><CodeMirror value={source} onChange={onEditorChange} theme={oneDark} extensions={extensions} height="100%" basicSetup={CODE_EDITOR_SETUP}/></div><div className="workspace-actions"><span><kbd>Ctrl + '</kbd> Run <span className="shortcut-separator">·</span> <kbd>Ctrl + Enter</kbd> Submit</span><div><button className="run-button" disabled={busy} onClick={()=>void execute('run')}>▶ Run</button><button className="submit-button" disabled={busy} onClick={()=>void execute('submit')}>{busy?'Working…':'Submit'}</button></div></div>{notice && <div className="workspace-notice" role="status">{notice}</div>}</section>
+    <section className="workspace-right"><div className="code-panel-head"><div><span className="editor-symbol">⌘</span><strong>Code</strong></div><div className="code-head-actions"><button className="reset-code" onClick={()=>{setSource(starters[language]);setNotice('');}}>↺ Reset code</button><select aria-label="Language" value={language} onChange={event=>selectLanguage(event.target.value)}><option value="cpp20-gcc">C++20</option><option value="c17-gcc">C17</option><option value="java21">Java 21</option><option value="python3">Python 3</option></select></div></div><div className="workspace-editor" onKeyDownCapture={event=>{if((event.ctrlKey||event.metaKey)&&!event.shiftKey&&event.key==="'"){event.preventDefault();void execute('run');}else if((event.ctrlKey||event.metaKey)&&event.key==='Enter'){event.preventDefault();void execute('submit');}else if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();setNotice('Draft saved in this browser.');}}}><CodeMirror value={source} onChange={onEditorChange} theme={editorTheme==='dark'?oneDark:'light'} extensions={extensions} height="100%" basicSetup={CODE_EDITOR_SETUP}/></div><div className="workspace-actions"><span><kbd>Ctrl + '</kbd> Run <span className="shortcut-separator">·</span> <kbd>Ctrl + Enter</kbd> Submit</span><div><button className="run-button" disabled={busy} onClick={()=>void execute('run')}>▶ Run</button><button className="submit-button" disabled={busy} onClick={()=>void execute('submit')}>{busy?'Working…':'Submit'}</button></div></div>{notice && <div className="workspace-notice" role="status">{notice}</div>}</section>
   </div>;
 }
 
@@ -176,8 +185,9 @@ function McqWorkspace({problem,contestId,canRun,api,onBack}:WorkspaceProps) {
     if(!selected.length){setNotice('Select an answer first.');return;}
     setBusy(true);setNotice('');setResult(null);
     try{
-      const response=await api(`/problems/mcq/${encodeURIComponent(problem.slug)}/answer`,{method:'POST',body:JSON.stringify({selectedOptions:selected,...(contestId?{contestId}:{})})});
-      setResult(response.correct);
+      const response=await api(`/problems/mcq/${encodeURIComponent(problem.slug)}/answer`,{method:'POST',body:JSON.stringify({selectedOptions:selected,problemId:problem.id,...(contestId?{contestId}:{})})});
+      setResult(typeof response.correct==='boolean'?response.correct:null);
+      if(response.accepted)setNotice('Answer saved.');
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
     finally{setBusy(false);}
   }
